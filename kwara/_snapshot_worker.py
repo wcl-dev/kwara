@@ -37,7 +37,13 @@ from playwright.sync_api import sync_playwright
 
 _CF_SIGNALS = ("Just a moment", "Checking your browser", "Verify you are human",
                "challenge-platform", "正在執行安全驗證", "請稍候",
-               "正在验证您的浏览器", "安全验证", "cf-turnstile-response")
+               "正在验证您的浏览器", "安全验证", "cf-turnstile-response",
+               # Origin-side JS check served in Simplified Chinese (behind
+               # Cloudflare or on a bare openresty host). Its title is the only
+               # marker inside the first 5000 bytes; the body sentence sits
+               # after a long <style> block. A bare "请稍候" would also match
+               # ordinary "加载中，请稍候" loading text, so the title is anchored.
+               "<title>请稍候", "正在验证您的请求")
 
 
 def _resolve_languages(locale: str) -> list[str]:
