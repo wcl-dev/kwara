@@ -456,6 +456,23 @@ def cmd_index_recurring(args):
     return {"min_cases": args.min_cases, "count": len(rows), "signals": rows}
 
 
+def cmd_index_clusters(args):
+    """Operator groups across several cases, from the index alone.
+
+    `--case` names cases in the `--db` store (the index keys each case by the
+    DB it came from); without it every indexed case is included, whichever
+    store it came from.
+    """
+    from . import config
+    from .index_clusters import cross_case_clusters
+    case_ids = getattr(args, "case", None)
+    cases = None
+    if case_ids:
+        source_db = os.path.abspath(args.db or config.DB_PATH)
+        cases = [(source_db, int(c)) for c in case_ids]
+    return cross_case_clusters(_open_index(args), cases=cases)
+
+
 # ---------------------------------------------------------------------------
 # evidence / export
 # ---------------------------------------------------------------------------
@@ -1264,6 +1281,14 @@ def build_parser() -> argparse.ArgumentParser:
     x_rec = _leaf(idx, "recurring", help="signals spanning multiple cases")
     x_rec.add_argument("--min-cases", type=int, default=2)
     x_rec.set_defaults(fn=cmd_index_recurring)
+
+    x_cl = _leaf(idx, "clusters",
+                 help="operator groups across cases: binding signals form "
+                      "groups, related ones (host address, GTM…) only link")
+    x_cl.add_argument("--case", type=int, action="append",
+                      help="a case in --db to include; repeatable "
+                           "(default: every indexed case)")
+    x_cl.set_defaults(fn=cmd_index_clusters)
 
     # ── evidence / export ─────────────────────────────────────────────────
     ev = sub.add_parser("evidence", help="captured evidence files").add_subparsers(

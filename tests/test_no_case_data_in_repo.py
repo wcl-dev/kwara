@@ -72,6 +72,14 @@ def _live_identifiers() -> set[str]:
         for (u,) in db.execute(
                 "SELECT final_url FROM scan_runs WHERE final_url IS NOT NULL"):
             out.add(extract_domain_from_url(u or ""))
+        # The addresses the investigated sites resolved to. Since the index
+        # began remembering hosting addresses (2026-12), a real one is as easy
+        # to paste into a comment or a fixture as a domain ever was.
+        for (ip,) in db.execute(
+                "SELECT DISTINCT ip_address FROM scan_runs "
+                " WHERE ip_address IS NOT NULL AND TRIM(ip_address) != ''"):
+            if _is_public_address(ip):
+                out.add(ip.strip())
         db.close()
     if os.path.isfile(INDEX_DB_PATH):
         idx = sqlite3.connect(f"file:{INDEX_DB_PATH}?mode=ro", uri=True)
@@ -80,7 +88,7 @@ def _live_identifiers() -> set[str]:
                 out.add(extract_domain_from_url(d))
         for (v,) in idx.execute(
                 "SELECT DISTINCT signal_value FROM signals "
-                "WHERE signal_type IN ('tracking_id', 'gtm_container')"):
+                "WHERE signal_type IN ('tracking_id', 'gtm_container', 'host_ip')"):
             if v:
                 out.add(str(v))
         idx.close()
@@ -108,14 +116,35 @@ def _outside_published(paths: list[str]) -> list[str]:
     return [p for p in paths if not p.startswith(PUBLISHED_DIRS)]
 
 
+def _is_checkout() -> bool:
+    """A clone has a .git DIRECTORY; a linked worktree has a .git FILE that
+    points at the main repository. Testing for the directory made every check
+    here skip itself in a worktree — where changes are commonly prepared — so
+    the guard reported nothing on exactly the branches about to be pushed."""
+    return os.path.exists(os.path.join(REPO, ".git"))
+
+
+def _is_public_address(text: str) -> bool:
+    """A routable address that could only have come from a real capture.
+    Documentation ranges are what the tests use, so they never count."""
+    import ipaddress
+    try:
+        addr = ipaddress.ip_address((text or "").strip())
+    except ValueError:
+        return False
+    return addr.is_global
+
+
 def _is_domain(ident: str) -> bool:
-    # Tracking IDs (G-…, UA-…, GTM-…, ca-pub-…) never contain a dot.
-    return "." in ident
+    # Tracking IDs (G-…, UA-…, GTM-…, ca-pub-…) never contain a dot. An IP
+    # address does, but it is not a domain: the published-list exemption is
+    # for site names, and an address may not appear there either.
+    return "." in ident and not _is_public_address(ident)
 
 
 @pytest.fixture(scope="module")
 def identifiers():
-    if not os.path.isdir(os.path.join(REPO, ".git")):
+    if not _is_checkout():
         pytest.skip("not a git checkout")
     ids = _live_identifiers()
     if not ids:
@@ -193,7 +222,7 @@ def test_no_evidence_file_is_tracked():
     `acquisitions/`, added on 2026-08-12 to retain response bytes. Three real
     sites' ads.txt bodies were committed before an audit caught it. A pattern
     list only protects the directories someone remembered."""
-    if not os.path.isdir(os.path.join(REPO, ".git")):
+    if not _is_checkout():
         pytest.skip("not a git checkout")
     r = subprocess.run(["git", "ls-files", "kwara/data/", "discovery/"],
                        cwd=REPO, capture_output=True, text=True)
@@ -221,7 +250,7 @@ def test_no_ip_address_in_a_published_list():
     a way to carry anything else. An IP address in one is either a server the
     list does not need or, worse, the analyst's own connection echoed back by
     an ad server. Unlike the checks above, this one needs no case database."""
-    if not os.path.isdir(os.path.join(REPO, ".git")):
+    if not _is_checkout():
         pytest.skip("not a git checkout")
     r = subprocess.run(["git", "ls-files", "--", *PUBLISHED_DIRS],
                        cwd=REPO, capture_output=True, text=True)

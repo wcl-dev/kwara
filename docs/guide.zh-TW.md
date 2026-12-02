@@ -91,7 +91,10 @@ kwara index build --case 1                    # 把這個案子的訊號存進�
 kwara index lookup G-B2C3D4E5F6               # 這個值以前出現在哪些案子
 kwara index recurring                         # 跨多個案件再現的訊號
 kwara index crosslinks                        # 第三方 endpoint 本身也是被調查的網域
+kwara index clusters --case 3 --case 5        # 跨案件分群（不給 --case 就涵蓋所有案件）
 ```
+
+`index clusters` 和 `analyze clusters` 用同一套規則：共用追蹤碼、憑證或 ads.txt 檔案的網站會分在同一群；共用主機位址、同一段網路或 GTM 容器的網站只標示為「相關未證實」，不會合併，而且兩種解讀都會列出：同一經營者自己的主機，或架站公司把不同客戶放在同一條線路上。
 
 `recurring` 的結果要**看 `domain_count`**：只涵蓋一個網域的「跨案件重複」通常是同一個網站被兩個案件各收一次，不是真的在別處又出現。
 

@@ -150,10 +150,26 @@ from "nothing scanned yet".
 python -m kwara.cli index build --case 1
 python -m kwara.cli index lookup "G-ABC123" --type tracking_id
 python -m kwara.cli index recurring --min-cases 2
+python -m kwara.cli index clusters --case 1 --case 2     # omit --case for every indexed case
 ```
 
 The index spans multiple case databases, so the same operator resurfacing in
 a separate investigation is visible.
+
+`index clusters` groups domains across cases with the same rule `analyze
+clusters` applies inside one: a shared tracking ID, certificate or verified
+ads.txt file binds domains into a group; a shared hosting address (`host_ip`),
+the /24 around it (`host_prefix`), a GTM container, a header value or an
+ads.txt account only links them (相關未證實) and never merges groups. Links
+inside one group are listed under it as `corroborating`; links that reach
+outside one are under `related`, one per set of domains, each value with its
+footprint across the whole index. A case that is not indexed yet is named in
+`scope.missing_cases`.
+
+Hosting addresses on reverse-proxy networks (Cloudflare, Akamai, Fastly and
+the like — `KWARA_HOST_IP_PROXY_ASNS`) are not indexed: there the address is
+the proxy's, shared by unrelated sites by design. Neither are private
+addresses or any address recorded as the analyst's own.
 
 **Evidence and export**
 
@@ -440,6 +456,7 @@ Set `KWARA_DB_PATH` in the environment, or pass `db` per tool call.
 | `index_case` | Add case signals to the cross-case index |
 | `lookup_signal` | Every case a signal value appears in |
 | `recurring_signals` | Signals spanning multiple investigations |
+| `cross_case_clusters` | Operator groups across cases; hosting address and GTM only link |
 | `list_evidence` | Evidence files with on-disk existence checks |
 | `reconcile_evidence` | Captures on disk no database knows about (dry run only) |
 | `describe_evidence` | Write a capture.json caption into each directory |
@@ -477,7 +494,7 @@ prose claimed three exclusions while eleven commands were quietly missing.
 3. `run_attribution` — cheap, gets groups on the board.
 4. `clusters` / `insights` — read the picture; decide what deserves capture.
 5. `capture_snapshots` in small batches for the URLs that matter.
-6. `index_case`, then `recurring_signals` to connect to prior investigations.
+6. `index_case`, then `recurring_signals` and `cross_case_clusters` to connect to prior investigations.
 7. `export_case` when the evidence pack is needed.
 
 ---
