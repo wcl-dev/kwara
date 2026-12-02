@@ -112,6 +112,50 @@ def test_ip_orig_key_in_a_response_body_is_an_echo():
     assert [h["ip"] for h in ip_exposure.echo_candidates_in_har(har)] == [CLIENT4]
 
 
+NODES = [f"192.0.2.{i}" for i in range(11, 16)]   # RFC 5737, nobody's visitor
+
+
+def _node_list():
+    """A library bundling a peer table under the same label an echo uses —
+    the shape of the bootstrap-node list that was taken for the analyst's."""
+    return json.dumps({"bootstrapNodes": [
+        {"ip": ip, "port": 30303, "id": "0" * 16} for ip in NODES]})
+
+
+def test_a_labelled_address_list_is_not_an_echo():
+    har = _har([_entry("https://cdn.widget.example/vendor-web3.js",
+                       body=_node_list())])
+    assert ip_exposure.echo_candidates_in_har(har) == []
+
+
+def test_both_address_families_of_one_visitor_are_still_an_echo():
+    """Two distinct addresses is one visitor reported in both families, which
+    the list rule must not mistake for a table."""
+    body = f'{{"ip":"{CLIENT4}","client":{{"remoteHost":"{CLIENT6}"}}}}'
+    har = _har([_entry("https://geo.example/whoami", body=body)])
+    assert sorted(h["ip"] for h in ip_exposure.echo_candidates_in_har(har)) == \
+        sorted([CLIENT4, CLIENT6])
+
+
+def test_a_labelled_list_in_page_html_is_not_an_echo(tmp_path, monkeypatch):
+    monkeypatch.delenv("KWARA_INVESTIGATOR_IPS", raising=False)
+    html = "<ul>" + "".join(f"<li>Your IP: {ip}</li>" for ip in NODES[:3]) + "</ul>"
+    page = _write(str(tmp_path), "page.html", html)
+    assert ip_exposure.discover(None, page)["ips"] == []
+
+
+def test_a_declared_address_inside_a_list_is_still_found(tmp_path, monkeypatch):
+    """The list rule only stops labels from naming addresses. One the analyst
+    declared is known regardless, so it is still found and removed."""
+    monkeypatch.setenv("KWARA_INVESTIGATOR_IPS", CLIENT4)
+    body = json.dumps({"bootstrapNodes": [{"ip": ip} for ip in NODES + [CLIENT4]]})
+    har_path = _write(str(tmp_path), "traffic.har",
+                      _har([_entry("https://cdn.widget.example/vendor.js", body=body)]))
+    res = ip_exposure.discover(har_path, None)
+    assert res["ips"] == [CLIENT4]
+    assert ip_exposure.count_occurrences(har_path, res["ips"]) == 1
+
+
 def test_documentation_addresses_are_public_but_private_ones_are_not():
     assert ip_exposure._is_public(CLIENT4) and ip_exposure._is_public(CLIENT6)
     assert not ip_exposure._is_public("10.0.0.1")
