@@ -115,7 +115,14 @@ kwara index build --case 1                    # file this case's signals
 kwara index lookup G-B2C3D4E5F6               # every case a value appears in
 kwara index recurring                         # signals spanning several cases
 kwara index crosslinks                        # endpoints that are themselves investigated domains
+kwara index clusters --case 3 --case 5        # groups across cases (omit --case: every case)
 ```
+
+`index clusters` uses the same rule as `analyze clusters`: a shared tracking
+ID, certificate or ads.txt file puts sites in one group; a shared server
+address, the network around it, or a GTM container only links them and is
+shown with both readings — one operator's own server, or a web agency
+hosting several clients on one line.
 
 Read `domain_count` on `recurring` results: a "cross-case recurrence" covering
 one domain is usually the same site filed under two cases, not something that

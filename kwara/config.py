@@ -442,3 +442,54 @@ HEADER_VALUE_STANDARD_NOISE: frozenset[str] = frozenset({
     "x-ua-compatible", "x-dns-prefetch-control", "x-download-options",
     "x-permitted-cross-domain-policies", "x-robots-tag",
 })
+
+
+# ── Hosting address signals (index_db host_ip / host_prefix) ──────────────
+# The address a landing domain resolved to is remembered across cases, so
+# that several sites on one dedicated server — or one small block a single
+# customer rents — are visible even when they were investigated in different
+# cases. Until this existed only the ASN was indexed, and "same ISP" is not
+# "same machine".
+#
+# Reverse proxies are excluded at index time. Behind these networks the
+# address belongs to the proxy, which serves thousands of unrelated sites
+# from it by design, so two sites "sharing" it says nothing about who hosts
+# them. This is an objective property of the network, not a threshold, so it
+# is a list rather than a measured cut. It is kept short on purpose: an ASN
+# that also rents ordinary servers (AWS, Google Cloud) is NOT here, because a
+# dedicated server there is exactly what this signal is for; a CDN edge on
+# such a network is a known gap, and the link it produces is non-binding.
+# Override with a comma-separated list of AS numbers.
+HOST_IP_PROXY_ASNS: frozenset[str] = frozenset(
+    a.strip().upper().removeprefix("AS")
+    for a in os.environ.get(
+        "KWARA_HOST_IP_PROXY_ASNS",
+        # Cloudflare, Cloudflare (London), Akamai, Akamai, Fastly,
+        # Imperva Incapsula, Sucuri, DDoS-Guard
+        "13335,209242,20940,16625,54113,19551,30148,57724",
+    ).split(",")
+    if a.strip()
+)
+# Network size for host_prefix. A /24 is the smallest block routed on the
+# public internet and the usual unit a provider hands a business customer
+# addresses from; the block a customer actually rents is often smaller (a /29
+# is eight addresses), but its size cannot be seen from outside, so the /24
+# is the honest common container. IPv6 uses /48, the conventional
+# per-customer allocation.
+HOST_PREFIX_V4: int = int(os.environ.get("KWARA_HOST_PREFIX_V4", "24"))
+HOST_PREFIX_V6: int = int(os.environ.get("KWARA_HOST_PREFIX_V6", "48"))
+
+# ── Cross-case grouping (index_clusters) ──────────────────────────────────
+# A non-binding value carried by this many registrable domains across the
+# WHOLE index is treated as shared infrastructure and left out of the
+# cross-case view — a hosting provider's /24, a monetisation manager, a stock
+# server banner. Counted over every indexed case, not the cases being viewed,
+# because a narrow view hides how far a value really spreads (the same lesson
+# as ADS_TXT_MANAGER_MIN_APEXES, and the same default for the same reason).
+#
+# NOT applied to the exact host address or to GTM containers: one operator
+# putting thirty farms on one server is the finding, not noise, so for those
+# the count is reported and the reader weighs it.
+CROSS_CASE_GENERIC_MIN_APEXES: int = int(
+    os.environ.get("KWARA_CROSS_CASE_GENERIC_MIN_APEXES", "10")
+)

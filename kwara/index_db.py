@@ -50,9 +50,14 @@ Public surface:
                                        every occurrence of a value
   recurring_signals(index_conn, min_cases=2)
                                        signals spanning >= min_cases cases
+  host_address(ip, asn, exclude)       the indexable form of a host address
+  host_prefix(ip)                      the /24 or /48 around it
+
+Grouping domains across cases from this index lives in index_clusters.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import sqlite3
@@ -63,8 +68,10 @@ from urllib.parse import urlparse
 from .config import (ADS_TXT_COMMODITY_PREVALENCE,
                     ADS_TXT_INDEX_MAX_CARRIER_ACCOUNTS, ADS_TXT_MANAGER_BREADTH,
                     ADS_TXT_MANAGER_MIN_APEXES, HEADER_VALUE_MIN_LENGTH,
-                    HEADER_VALUE_STANDARD_NOISE)
+                    HEADER_VALUE_STANDARD_NOISE, HOST_IP_PROXY_ASNS,
+                    HOST_PREFIX_V4, HOST_PREFIX_V6)
 from . import acquisition as _acq
+from . import ip_exposure as _ip_exposure
 from . import prevalence as _prevalence
 from .clustering_infra import (MAJOR_AD_EXCHANGES, _account_apex_footprint,
                               _is_noise_endpoint, shared_ad_accounts)
@@ -94,6 +101,15 @@ SIGNAL_GTM_CONTAINER   = "gtm_container"     # GTM-XXXXXXX — correlated, not b
 # creative's tag reads like the operator's own: a lead, never a link. IDs the
 # HTML also carried are already indexed above and are not repeated here.
 SIGNAL_NETWORK_TAG_ID  = "network_tag_id"    # from HAR request URLs — lead only
+# The address the landing domain resolved to, and the /24 (IPv4) or /48 (IPv6)
+# around it. Sites on one dedicated server, or in one small block a single
+# customer rents, share these; sites on one ISP share only the ASN. Neither
+# proves one operator — a web agency hosting its clients on its own line looks
+# the same — so both are non-binding: they link, they never merge a group.
+# Reverse-proxy networks (config.HOST_IP_PROXY_ASNS) are not indexed at all,
+# because there the address is the proxy's, not the host's.
+SIGNAL_HOST_IP         = "host_ip"
+SIGNAL_HOST_PREFIX     = "host_prefix"
 
 # Every type this module emits. Kept complete because `index lookup --type`
 # validates against it — a typo there used to return an empty result set that
@@ -113,6 +129,8 @@ ALL_SIGNAL_TYPES = frozenset({
     SIGNAL_ADS_TXT_MANAGER,
     SIGNAL_HAR_ENDPOINT,
     SIGNAL_HEADER_VALUE,
+    SIGNAL_HOST_IP,
+    SIGNAL_HOST_PREFIX,
 })
 
 
@@ -227,12 +245,18 @@ def extract_case_signals(
     # ── scan_run-level signals: cert serial, registrar, ASN, final domain ──
     scan_rows = conn.execute(
         f"""SELECT sr.id AS scan_run_id, sr.run_at, sr.final_url,
-                   sr.tls_info_json, sr.whois_registrar, sr.asn, sr.as_org
+                   sr.tls_info_json, sr.whois_registrar, sr.asn, sr.as_org,
+                   sr.ip_address
             FROM url_artifacts ua
             JOIN scan_runs sr ON sr.id = {LATEST_DONE_SCAN_RUN}
             WHERE ua.case_id = ?""",
         (case_id,),
     ).fetchall()
+
+    # Addresses that are the analyst's own. A resolved landing address should
+    # never be one, but the index is the one store that outlives a case and
+    # is queried across all of them, so it is the wrong place to find out.
+    own_ips = _investigator_ips(conn)
 
     for r in scan_rows:
         domain = (urlparse(r["final_url"] or "").hostname or "").lower()
@@ -250,6 +274,15 @@ def extract_case_signals(
         # ASN (platform = AS org for display)
         _emit(SIGNAL_ASN, r["asn"], platform=r["as_org"],
               scan_run_id=srid, final_domain=domain, observed_at=observed)
+
+        # hosting address + the network around it (platform = "AS<n> <org>")
+        addr = host_address(r["ip_address"], r["asn"], exclude=own_ips)
+        if addr:
+            label = _as_label(r["asn"], r["as_org"])
+            _emit(SIGNAL_HOST_IP, addr, platform=label,
+                  scan_run_id=srid, final_domain=domain, observed_at=observed)
+            _emit(SIGNAL_HOST_PREFIX, host_prefix(addr), platform=label,
+                  scan_run_id=srid, final_domain=domain, observed_at=observed)
 
         # cert serial (platform = issuer)
         if r["tls_info_json"]:
@@ -659,6 +692,86 @@ def _issuer_text(issuer) -> str:
         if v:
             return str(v)
     return ""
+
+
+def _asn_number(asn) -> str:
+    """'AS13335', '13335' and 13335 all read as '13335'."""
+    return str(asn or "").strip().upper().removeprefix("AS")
+
+
+def _as_label(asn, as_org) -> str | None:
+    """Display context for an address: 'AS3462 HINET - …'. None if unknown."""
+    num = _asn_number(asn)
+    org = (as_org or "").strip()
+    if num and org:
+        return f"AS{num} {org}"
+    return f"AS{num}" if num else (org or None)
+
+
+def host_address(ip, asn, *, exclude=frozenset()) -> str | None:
+    """The canonical form of a landing domain's address, or None if it must
+    not be indexed.
+
+    Not indexed: anything that does not parse, private / loopback / reserved
+    space (a resolver artefact, never a host), an address on a reverse-proxy
+    network (it is the proxy's), and anything in `exclude` — the analyst's
+    own addresses. Documentation ranges pass, as they do in ip_exposure, so
+    tests never need a real address.
+    """
+    raw = (ip or "").strip()
+    if not raw:
+        return None
+    try:
+        addr = ipaddress.ip_address(raw)
+    except ValueError:
+        return None
+    text = str(addr)
+    if not _ip_exposure._is_public(text):
+        return None
+    if _asn_number(asn) in HOST_IP_PROXY_ASNS:
+        return None
+    if text in exclude:
+        return None
+    return text
+
+
+def host_prefix(ip: str) -> str:
+    """The network around an address: /24 for IPv4, /48 for IPv6 (config)."""
+    addr = ipaddress.ip_address(ip)
+    length = HOST_PREFIX_V4 if addr.version == 4 else HOST_PREFIX_V6
+    return str(ipaddress.ip_network(f"{addr}/{length}", strict=False))
+
+
+def _investigator_ips(conn: sqlite3.Connection) -> frozenset[str]:
+    """Every address recorded anywhere in this DB as the analyst's own, plus
+    the ones declared in KWARA_INVESTIGATOR_IPS, in canonical form.
+
+    Read over the whole DB rather than the case: the analyst's address is a
+    property of the analyst, and one seen echoed in any capture is theirs in
+    every case.
+    """
+    found: set[str] = set(_ip_exposure.configured_ips())
+    try:
+        rows = conn.execute(
+            "SELECT investigator_ip_json FROM snapshots "
+            " WHERE investigator_ip_json IS NOT NULL "
+            "   AND TRIM(investigator_ip_json) != ''").fetchall()
+    except sqlite3.OperationalError:
+        rows = []          # a DB from before the column existed
+    for r in rows:
+        try:
+            info = json.loads(r[0])
+        except (ValueError, TypeError):
+            continue
+        if isinstance(info, dict):
+            found.update(str(x) for x in (info.get("ips") or []) if x)
+    canonical: set[str] = set()
+    for ip in found:
+        try:
+            canonical.add(str(ipaddress.ip_address(ip.strip())))
+        except ValueError:
+            continue
+    return frozenset(canonical)
 
 
 # ---------------------------------------------------------------------------

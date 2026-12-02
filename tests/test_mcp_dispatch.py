@@ -79,6 +79,9 @@ def test_read_only_tools_all_dispatch(case):
     assert mcp_server.lookup_signal("G-MCPTEST001", index_db=idx)["hits"] >= 1
     assert isinstance(mcp_server.recurring_signals(index_db=idx), dict)
     assert isinstance(mcp_server.operator_cross_links(index_db=idx)["cross_links"], list)
+    cross = mcp_server.cross_case_clusters(cases=[cid], db=db, index_db=idx)
+    assert [c["case_id"] for c in cross["scope"]["cases"]] == [cid]
+    assert cross["scope"]["missing_cases"] == []
 
     ev = mcp_server.list_evidence(case=cid, db=db)
     assert "by_domain" in ev

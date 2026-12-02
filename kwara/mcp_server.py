@@ -310,6 +310,24 @@ def recurring_signals(min_cases: int = 2, index_db: str | None = None) -> dict:
     return _call(cli.cmd_index_recurring, min_cases=min_cases, index_db=index_db)
 
 
+@_tool()
+def cross_case_clusters(
+    cases: list[int] | None = None,
+    db: str | None = None,
+    index_db: str | None = None,
+) -> dict:
+    """Operator groups across several cases, read from the cross-case index.
+
+    Same rules as `clusters` for one case: a shared tracking ID, certificate
+    or verified ads.txt file BINDS domains into a group; a shared hosting
+    address or network, GTM container, header value or ads.txt account only
+    LINKS them (相關未證實) and never merges groups. `cases` are case ids in
+    `db`; omit them to cover every indexed case. A case not yet indexed is
+    listed under scope.missing_cases — run `index_case` for it first.
+    """
+    return _call(cli.cmd_index_clusters, case=cases, db=db, index_db=index_db)
+
+
 # ---------------------------------------------------------------------------
 # Evidence
 # ---------------------------------------------------------------------------
