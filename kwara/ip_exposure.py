@@ -53,6 +53,9 @@ _ECHO_TEXT = re.compile(
     r"|\"ip\"\s*:\s*\"?)",
     re.I,
 )
+# The most distinct addresses one text may label and still be an echo: the
+# visitor's IPv4 and IPv6. More than this is a list (see echo_candidates_in_text).
+MAX_ECHOES_PER_TEXT = int(os.environ.get("KWARA_MAX_ECHOES_PER_TEXT", "2"))
 # A path segment some media CDNs use to bind a URL to the viewer: the video
 # URLs an embedded player requests carry ``/ip/<address>/``.
 _PATH_IP = re.compile(r"/ip/([^/?#]+)")
@@ -156,12 +159,30 @@ def echo_candidates_in_har(har: dict) -> list[dict]:
 
 
 def echo_candidates_in_text(text: str) -> list[dict]:
-    """Addresses printed next to a "Your IP"-style label in HTML or a body."""
+    """Addresses printed next to a "Your IP"-style label in HTML or a body.
+
+    A text that labels more than MAX_ECHOES_PER_TEXT distinct addresses is a
+    LIST, not an echo, and yields nothing. A remote that echoes the visitor
+    names one address, or two when it reports both families; a library that
+    ships a table of nodes, servers or relays names dozens under the same
+    label. Measured 2026-12-02: a Web3 widget bundled the Ethereum bootstrap
+    node list as ``"ip":"…"`` entries, 28 cloud addresses that the label pass
+    took for the analyst's and redacted at capture time.
+
+    What this gives up is an address of the analyst's that is printed inside
+    such a list and is not yet known. Addresses declared in
+    KWARA_INVESTIGATOR_IPS still join the known pass in `discover` and are
+    removed wherever they appear; any other recorded address is caught
+    afterwards by `kwara evidence ip-scan --ip …`, which takes every address
+    as known and ignores labels.
+    """
     found = []
     for m in _ECHO_TEXT.finditer(text):
         window = text[m.end(): m.end() + 80]
         for ip in _addresses_in(window)[:1]:
             found.append({"where": "text", "marker": m.group(1), "ip": ip})
+    if len({h["ip"] for h in found}) > MAX_ECHOES_PER_TEXT:
+        return []
     return found
 
 
