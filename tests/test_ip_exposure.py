@@ -156,6 +156,35 @@ def test_a_declared_address_inside_a_list_is_still_found(tmp_path, monkeypatch):
     assert ip_exposure.count_occurrences(har_path, res["ips"]) == 1
 
 
+def _refusal_page(ip: str) -> str:
+    """The footer of a firewall's refusal page: the label and the address are
+    a button and a span apart, further than the window after a label reaches."""
+    return ("<html><head><title>Attention Required!</title></head><body>"
+            "<h1>Sorry, you have been blocked</h1><div class='cf-error-footer'>"
+            "<span>Ray ID: <strong>0000000000000000</strong></span>"
+            "<span class='cf-footer-separator'>&bull;</span>"
+            "<span id='cf-footer-item-ip'>Your IP: <button type='button' "
+            "id='cf-footer-ip-reveal' class='cf-footer-ip-reveal-btn'>Click to "
+            "reveal</button> " + "<!-- pad -->" * 6 +
+            f'<span class="hidden" id="cf-footer-ip">{ip}</span></span>'
+            "</div></body></html>")
+
+
+def test_refusal_page_footer_is_an_echo():
+    hits = ip_exposure.echo_candidates_in_text(_refusal_page(CLIENT4))
+    assert [h["ip"] for h in hits] == [CLIENT4]
+    assert [h["ip"] for h in ip_exposure.echo_candidates_in_text(_refusal_page(CLIENT6))] == [CLIENT6]
+
+
+def test_the_reveal_button_alone_is_not_an_echo():
+    """`cf-footer-ip-reveal` is the button, not the value. An address that
+    merely follows it — here a server's, in an unrelated element — is not
+    the visitor's."""
+    html = ("<button id='cf-footer-ip-reveal'>Click to reveal</button>"
+            f"<p>Origin: {SERVER}</p>")
+    assert ip_exposure.echo_candidates_in_text(html) == []
+
+
 def test_documentation_addresses_are_public_but_private_ones_are_not():
     assert ip_exposure._is_public(CLIENT4) and ip_exposure._is_public(CLIENT6)
     assert not ip_exposure._is_public("10.0.0.1")

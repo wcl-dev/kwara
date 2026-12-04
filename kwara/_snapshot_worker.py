@@ -158,6 +158,27 @@ def _is_cf_blocked(html: str) -> bool:
     return any(sig in snippet for sig in _CF_SIGNALS)
 
 
+# A firewall DENIAL, as opposed to a challenge. The site's rules refused this
+# visitor outright — by address range, country or client — and nothing a
+# browser does next will change that: waiting, clicking a Turnstile box,
+# backing off and retrying, or opening a headed window all land on the same
+# page. It is therefore NOT in _CF_SIGNALS, whose members drive exactly those
+# retries. It still must not be recorded as a capture of the site: a denial
+# page with a screenshot and HTML on disk used to come back `ok`, so a case
+# read as "captured" for a site nobody had seen. The note below contains
+# "cf_blocked", which is what the status mapping and the Internet Archive
+# fallback key on.
+_CF_DENIED_SIGNALS = ("Attention Required! | Cloudflare",
+                      "Sorry, you have been blocked",
+                      "used Cloudflare to restrict access")
+CF_DENIED_NOTE = "cf_blocked_access_denied"
+
+
+def _is_cf_denied(html: str) -> bool:
+    snippet = html[:5000]
+    return any(sig in snippet for sig in _CF_DENIED_SIGNALS)
+
+
 def _try_click_turnstile(page):
     try:
         for frame in page.frames:
@@ -442,6 +463,8 @@ def _run_headed_pass(pw, urls_info, timeout):
                 entry["request_domains"] = req_domains
                 if _is_cf_blocked(html_content):
                     entry["error"] = "cf_blocked_after_headed_retry"
+                elif _is_cf_denied(html_content):
+                    entry["error"] = CF_DENIED_NOTE
 
                 _watchdog_arm(40, "headed_page_close")
                 page.close()
@@ -549,7 +572,11 @@ def main():
                             entry["har_path"] = _har if os.path.exists(_har) else None
                             entry["screenshot_note"] = shot_note
 
-                        if _is_cf_blocked(html):
+                        if _is_cf_denied(html):
+                            # Refused, not challenged: a headed retry would
+                            # only open a window onto the same refusal.
+                            entry["error"] = CF_DENIED_NOTE
+                        elif _is_cf_blocked(html):
                             entry["headed_retry"] = True
 
                     except Exception as exc:
