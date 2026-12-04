@@ -53,3 +53,47 @@ def test_loading_text_on_an_ordinary_page_is_not_a_challenge():
 def test_the_traditional_chinese_signal_still_matches():
     html = _page("請稍候...", "<p>正在執行安全驗證</p>", style_bytes=0)
     assert worker._is_cf_blocked(html)
+
+
+# ---------------------------------------------------------------------------
+# A firewall denial is not a challenge, and is not a capture of the site
+# ---------------------------------------------------------------------------
+
+def _denial() -> str:
+    return ("<!DOCTYPE html><html lang='en-US'><head>"
+            "<title>Attention Required! | Cloudflare</title></head><body>"
+            "<h1>Sorry, you have been blocked</h1>"
+            "<h2>You are unable to access blocked-site.example</h2>"
+            "<p>This website is using a security service to protect itself "
+            "from online attacks.</p></body></html>")
+
+
+def test_a_denial_page_is_recognised():
+    assert worker._is_cf_denied(_denial())
+    assert worker._is_cf_denied(
+        "<html><head><title>Access denied</title></head><body>"
+        "The owner of this website has banned your access. "
+        "blocked-site.example used Cloudflare to restrict access</body></html>")
+
+
+def test_a_denial_is_not_a_challenge():
+    """Challenges drive waits, a backoff and a headed retry. None of them can
+    get past a refusal, so a denial must not look like one."""
+    assert not worker._is_cf_blocked(_denial())
+
+
+def test_an_ordinary_page_is_not_a_denial():
+    html = _page("Site news", "<p>Attention required: road closed.</p>"
+                              "<p>The account has been blocked by its owner.</p>")
+    assert not worker._is_cf_denied(html)
+    assert not worker._is_cf_denied(_page("请稍候…", "<p>正在验证您的请求，请稍候…</p>"))
+
+
+def test_a_denial_with_files_on_disk_is_not_recorded_as_ok():
+    """The page renders, so a screenshot and HTML exist. That used to be
+    enough for `ok` — a capture of a site nobody had seen."""
+    status, detail = snapshots._derive_capture_status(
+        worker.CF_DENIED_NOTE, ss_ok=True, html_ok=True, used_wayback=False)
+    assert status == snapshots.CAPTURE_CF
+    assert detail == worker.CF_DENIED_NOTE
+    assert "cf_blocked" in worker.CF_DENIED_NOTE   # also what the archive fallback keys on

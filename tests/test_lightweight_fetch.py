@@ -165,6 +165,47 @@ def test_http_error_records_error_status(mock_get):
 
 
 @patch("kwara.lightweight_fetch.requests.get")
+def test_refusal_page_is_saved_without_the_analysts_address(mock_get, monkeypatch):
+    """A firewall's refusal page is evidence and is saved on purpose — and it
+    prints the visitor's address in its footer. The browser-free pass stored
+    it as received; it now gets the same scan as a browser capture."""
+    monkeypatch.delenv("KWARA_INVESTIGATOR_IPS", raising=False)
+    monkeypatch.delenv("KWARA_REDACT_INVESTIGATOR_IP", raising=False)
+    analyst = "203.0.113.7"          # RFC 5737 documentation address
+    body = ("<html><head><title>Attention Required!</title></head><body>"
+            "<h1>Sorry, you have been blocked</h1>"
+            f'<span class="hidden" id="cf-footer-ip">{analyst}</span>'
+            "</body></html>").encode()
+    conn = _make_db()
+    case_id = _make_case(conn)
+    sr_id = _add_scan_run(conn, case_id, "http://x/a", "https://blocked-site.example/")
+    mock_get.return_value = _fake_response(body, status_code=403)
+
+    sid = fetch_html_only(conn, sr_id)
+    row = conn.execute(
+        "SELECT capture_status, html_path, investigator_ip_json FROM snapshots WHERE id = ?",
+        (sid,)).fetchone()
+    assert row["capture_status"] == "error"            # a 403 was never `ok`
+    saved = open(row["html_path"], encoding="utf-8").read()
+    assert analyst not in saved
+    assert "Sorry, you have been blocked" in saved     # the page itself is kept
+    recorded = json.loads(row["investigator_ip_json"])
+    assert recorded["ips"] == [analyst] and recorded["redacted"] is True
+
+
+@patch("kwara.lightweight_fetch.requests.get")
+def test_ordinary_page_records_no_investigator_address(mock_get, monkeypatch):
+    monkeypatch.delenv("KWARA_INVESTIGATOR_IPS", raising=False)
+    conn = _make_db()
+    case_id = _make_case(conn)
+    sr_id = _add_scan_run(conn, case_id, "http://x/a", "https://news1.example/")
+    mock_get.return_value = _fake_response(b"<html><body>hello</body></html>")
+    sid = fetch_html_only(conn, sr_id)
+    row = conn.execute("SELECT investigator_ip_json FROM snapshots WHERE id = ?", (sid,)).fetchone()
+    assert row["investigator_ip_json"] is None
+
+
+@patch("kwara.lightweight_fetch.requests.get")
 def test_connection_error_records_error_status(mock_get):
     conn = _make_db()
     case_id = _make_case(conn)

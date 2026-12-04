@@ -139,6 +139,19 @@ def fetch_html_only(
         capture_status = "error"
         capture_detail = str(exc)[:500]
 
+    # The analyst's own address is not evidence here either. A firewall's
+    # refusal page prints it back, and this path saves refusal pages on
+    # purpose (see above), so until this scan ran the browser-free pass was
+    # the one capture route that could store the address unredacted.
+    # KWARA_REDACT_INVESTIGATOR_IP=0 turns the rewrite off, as it does for
+    # browser captures; the scan still runs and is recorded.
+    investigator_ip_json = None
+    if body_written:
+        from .ip_exposure import redaction_enabled, scan_capture
+        ip_exposure = scan_capture(None, html_path, redact=redaction_enabled())
+        if ip_exposure["ips"] or ip_exposure["parse_error"]:
+            investigator_ip_json = json.dumps(ip_exposure, ensure_ascii=False)
+
     tracking_ids = (
         extract_tracking_ids_from_file(html_path) if body_written else {}
     )
@@ -152,13 +165,13 @@ def fetch_html_only(
                 screenshot_path, html_path, har_path,
                 request_domains_json, risk_tags, captured_at,
                 capture_status, capture_detail, tracking_ids_json,
-                capture_method)
-           VALUES (?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)""",
+                capture_method, investigator_ip_json)
+           VALUES (?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)""",
         (
             scan_run_id, final_url, final_domain,
             html_path if body_written else None,
             _now(), capture_status, capture_detail, tracking_ids_json,
-            CAPTURE_METHOD_HTTP_ONLY,
+            CAPTURE_METHOD_HTTP_ONLY, investigator_ip_json,
         ),
     )
     conn.commit()

@@ -50,7 +50,13 @@ ECHO_QUERY_KEYS = frozenset({"auip", "ip", "cip", "clientip", "client_ip",
 _ECHO_TEXT = re.compile(
     r"(您的\s*IP|你的\s*IP|Your\s+IP(?:\s+address)?(?:\s+is)?|client[_ -]?ip"
     r"|remote[_ -]?addr|remote[_ -]?host|visitor[_ -]?ip|ip_addr|ip_?orig"
-    r"|\"ip\"\s*:\s*\"?)",
+    r"|\"ip\"\s*:\s*\"?"
+    # Cloudflare's block and error pages print the visitor's address in a
+    # footer element. The visible label ("Your IP:") sits a button and a span
+    # away from the value — further than the window after a label reaches —
+    # so the element itself is the marker. Quoted exactly: the neighbouring
+    # `cf-footer-ip-reveal` button must not match.
+    r"|id=[\"']cf-footer-ip[\"'][^>]{0,40}>)",
     re.I,
 )
 # The most distinct addresses one text may label and still be an echo: the
